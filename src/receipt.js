@@ -1,5 +1,5 @@
 const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions';
-export const DEFAULT_GROQ_VISION_MODEL = 'meta-llama/llama-4-scout-17b-16e-instruct';
+export const DEFAULT_GROQ_VISION_MODEL = 'qwen/qwen3.8-27b';
 
 const RECEIPT_PROMPT = `You are an Indonesian receipt expense extractor.
 Inspect this image and decide if it is a purchase receipt, invoice, or payment proof (QRIS/transfer).
