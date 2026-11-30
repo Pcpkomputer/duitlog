@@ -4,11 +4,13 @@ import qrcode from 'qrcode-terminal';
 import {
   Browsers,
   DisconnectReason,
+  downloadMediaMessage,
   fetchLatestBaileysVersion,
   makeWASocket,
   useMultiFileAuthState,
 } from '@whiskeysockets/baileys';
 import { formatIdr, parseExpenses } from './parser.js';
+import { DEFAULT_GROQ_VISION_MODEL, extractExpenseFromReceipt } from './receipt.js';
 
 const BASE_RECONNECT_MS = 2_000;
 const MAX_RECONNECT_MS = 60_000;
@@ -36,6 +38,8 @@ export async function startWhatsAppListener({
   authDir = './auth_info',
   targetGroupJid = '',
   replyConfirmation = true,
+  groqApiKey = '',
+  groqVisionModel = DEFAULT_GROQ_VISION_MODEL,
 }) {
   mkdirSync(authDir, { recursive: true });
 
@@ -218,7 +222,8 @@ export async function startWhatsAppListener({
           if (targetGroupJid && groupJid !== targetGroupJid) continue;
 
           const text = extractMessageText(msg.message).trim();
-          if (!text) continue;
+          const imageMessage = msg.message?.imageMessage;
+          if (!text && !imageMessage) continue;
 
           if (text.startsWith('!')) {
             const firstToken = text.split(/\s+/)[0];
@@ -226,7 +231,36 @@ export async function startWhatsAppListener({
             if (handled) continue;
           }
 
-          const parsed = parseExpenses(text);
+          let parsed = text ? parseExpenses(text) : [];
+          let rawText = text;
+
+          if (parsed.length === 0 && imageMessage && groqApiKey) {
+            try {
+              const imageBuffer = await downloadMediaMessage(
+                msg,
+                'buffer',
+                {},
+                {
+                  logger: baileysLogger,
+                  reuploadRequest: sock.updateMediaMessage,
+                },
+              );
+              const receiptExpense = await extractExpenseFromReceipt({
+                imageBuffer,
+                mimeType: imageMessage.mimetype || 'image/jpeg',
+                caption: text,
+                apiKey: groqApiKey,
+                model: groqVisionModel,
+              });
+              if (receiptExpense) {
+                parsed = [receiptExpense];
+                rawText = text ? `[receipt] ${text}` : '[receipt image]';
+              }
+            } catch (err) {
+              console.error('[duitlog] Receipt OCR failed:', err?.message || err);
+            }
+          }
+
           if (parsed.length === 0) continue;
 
           const senderJid = msg.key.participant || msg.key.remoteJid;
@@ -245,7 +279,7 @@ export async function startWhatsAppListener({
               senderName,
               item: entry.item,
               amountIdr: entry.amountIdr,
-              rawText: text,
+              rawText,
               createdAt,
             });
             if (res.inserted) {
