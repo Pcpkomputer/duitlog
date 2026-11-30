@@ -1,0 +1,25 @@
+{
+  "name": "duitlog",
+  "version": "1.0.0",
+  "description": "WhatsApp group expense tracker in IDR backed by local SQLite",
+  "main": "src/index.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test"
+  },
+  "keywords": [
+    "whatsapp",
+    "expense-tracker",
+    "idr",
+    "sqlite",
+    "baileys"
+  ],
+  "license": "ISC",
+  "dependencies": {
+    "@whiskeysockets/baileys": "^7.0.0-rc14",
+    "dotenv": "^17.3.1",
+    "pino": "^10.3.1",
+    "qrcode-terminal": "^0.12.0"
+  }
+}
