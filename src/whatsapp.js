@@ -10,7 +10,7 @@ import {
   useMultiFileAuthState,
 } from '@whiskeysockets/baileys';
 import { formatIdr, parseExpenses } from './parser.js';
-import { DEFAULT_GROQ_VISION_MODEL, extractExpenseFromReceipt } from './receipt.js';
+import { DEFAULT_GROQ_VISION_MODEL, extractExpensesFromReceipt } from './receipt.js';
 
 const BASE_RECONNECT_MS = 2_000;
 const MAX_RECONNECT_MS = 60_000;
@@ -245,15 +245,15 @@ export async function startWhatsAppListener({
                   reuploadRequest: sock.updateMediaMessage,
                 },
               );
-              const receiptExpense = await extractExpenseFromReceipt({
+              const receiptExpenses = await extractExpensesFromReceipt({
                 imageBuffer,
                 mimeType: imageMessage.mimetype || 'image/jpeg',
                 caption: text,
                 apiKey: groqApiKey,
                 model: groqVisionModel,
               });
-              if (receiptExpense) {
-                parsed = [receiptExpense];
+              if (receiptExpenses.length > 0) {
+                parsed = receiptExpenses;
                 rawText = text ? `[receipt] ${text}` : '[receipt image]';
               }
             } catch (err) {

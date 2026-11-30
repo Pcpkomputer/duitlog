@@ -6,19 +6,27 @@ Inspect this image and decide if it is a purchase receipt, invoice, or payment p
 Respond ONLY with valid JSON in this exact shape:
 {
   "is_receipt": true | false,
-  "item": "short merchant or expense description (e.g. Indomaret, Kopi Kenangan, Transfer PLN)",
+  "merchant": "short store/merchant name",
+  "items": [
+    { "name": "item description", "amount_idr": 0 }
+  ],
   "total_idr": 0
 }
 
 Rules:
-- "total_idr" must be a positive integer in IDR (no dots, commas, or "Rp"). Use the final total paid, NOT "Tunai" or "Kembali".
-- If the image is NOT a receipt/payment proof or the total cannot be read, set "is_receipt": false and "total_idr": 0.`;
+- Extract EVERY individual purchased line item into "items".
+- For each item, "amount_idr" must be the positive integer line total paid for that item in IDR (e.g. if "2 x 2.100 = 4.200", use 4200 and put "(2x)" in "name").
+- Strip leading numeric SKU/barcode codes from item names (e.g. "062493 ROPPANG BUTTER SUGAR" -> "ROPPANG BUTTER SUGAR").
+- Include positive extra charges like tax (PPN), service fee, or delivery fee as separate items if shown on the receipt. Do NOT include "Subtotal", "Total", "Dibayar", "Tunai", or "Kembali" as items.
+- If it is a payment proof without itemized products (e.g. QRIS or bank transfer), leave "items" empty [] and set "merchant" and "total_idr".
+- All amounts must be positive integers in IDR (no dots, commas, or "Rp").
+- If the image is NOT a receipt/payment proof or unreadable, set "is_receipt": false, "items": [], "total_idr": 0.`;
 
 /**
- * Extract an IDR expense from a receipt image buffer using Groq Vision API.
- * Returns { item, amountIdr } or null if not a readable receipt.
+ * Extract individual IDR expense items from a receipt image buffer using Groq Vision API.
+ * Returns an array of { item, amountIdr } (empty if not a readable receipt).
  */
-export async function extractExpenseFromReceipt({
+export async function extractExpensesFromReceipt({
   imageBuffer,
   mimeType = 'image/jpeg',
   caption = '',
@@ -32,8 +40,8 @@ export async function extractExpenseFromReceipt({
 
   const base64Image = imageBuffer.toString('base64');
   const userText = caption
-    ? `User caption: "${caption}". Extract the expense from this receipt image.`
-    : 'Extract the expense from this receipt image.';
+    ? `User caption: "${caption}". Extract all individual items from this receipt image.`
+    : 'Extract all individual items from this receipt image.';
 
   const response = await fetchImpl(GROQ_CHAT_URL, {
     method: 'POST',
@@ -69,22 +77,40 @@ export async function extractExpenseFromReceipt({
 
   const data = await response.json();
   const content = data?.choices?.[0]?.message?.content;
-  if (!content) return null;
+  if (!content) return [];
 
   let parsed;
   try {
     parsed = JSON.parse(content);
   } catch {
-    return null;
+    return [];
   }
 
-  if (!parsed?.is_receipt) return null;
+  if (!parsed?.is_receipt) return [];
 
-  const amountIdr = Math.round(Number(parsed.total_idr));
-  const item = String(parsed.item || caption || 'Receipt').trim();
-  if (!Number.isFinite(amountIdr) || amountIdr <= 0 || !item) {
-    return null;
+  const merchant = String(parsed.merchant || '').trim();
+  const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+
+  const validItems = rawItems
+    .map((entry) => {
+      const name = String(entry?.name || '').trim();
+      const amountIdr = Math.round(Number(entry?.amount_idr));
+      if (!name || !Number.isFinite(amountIdr) || amountIdr <= 0) {
+        return null;
+      }
+      return { item: name, amountIdr };
+    })
+    .filter(Boolean);
+
+  if (validItems.length > 0) {
+    return validItems;
   }
 
-  return { item, amountIdr };
+  const totalIdr = Math.round(Number(parsed.total_idr));
+  const fallbackItem = String(merchant || caption || 'Receipt').trim();
+  if (Number.isFinite(totalIdr) && totalIdr > 0 && fallbackItem) {
+    return [{ item: fallbackItem, amountIdr: totalIdr }];
+  }
+
+  return [];
 }
