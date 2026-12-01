@@ -15,12 +15,31 @@ import { DEFAULT_GROQ_VISION_MODEL, extractExpensesFromReceipt } from './receipt
 const BASE_RECONNECT_MS = 2_000;
 const MAX_RECONNECT_MS = 60_000;
 
+function unwrapMessage(message) {
+  let current = message;
+  for (let i = 0; i < 5 && current; i++) {
+    const inner =
+      current.ephemeralMessage?.message ||
+      current.viewOnceMessage?.message ||
+      current.viewOnceMessageV2?.message ||
+      current.viewOnceMessageV2Extension?.message ||
+      current.documentWithCaptionMessage?.message ||
+      current.deviceSentMessage?.message ||
+      current.editedMessage?.message?.protocolMessage?.editedMessage ||
+      current.editedMessage?.message;
+    if (!inner) break;
+    current = inner;
+  }
+  return current;
+}
+
 function extractMessageText(message) {
-  if (!message) return '';
-  if (message.conversation) return message.conversation;
-  if (message.extendedTextMessage?.text) return message.extendedTextMessage.text;
-  if (message.imageMessage?.caption) return message.imageMessage.caption;
-  if (message.videoMessage?.caption) return message.videoMessage.caption;
+  const m = unwrapMessage(message);
+  if (!m) return '';
+  if (m.conversation) return m.conversation;
+  if (m.extendedTextMessage?.text) return m.extendedTextMessage.text;
+  if (m.imageMessage?.caption) return m.imageMessage.caption;
+  if (m.videoMessage?.caption) return m.videoMessage.caption;
   return '';
 }
 
@@ -221,8 +240,13 @@ export async function startWhatsAppListener({
           if (!groupJid || !groupJid.endsWith('@g.us')) continue;
           if (targetGroupJid && groupJid !== targetGroupJid) continue;
 
-          const text = extractMessageText(msg.message).trim();
-          const imageMessage = msg.message?.imageMessage;
+          const unwrapped = unwrapMessage(msg.message);
+          const text = extractMessageText(unwrapped).trim();
+          const imageMessage = unwrapped?.imageMessage;
+          const msgTypes = unwrapped ? Object.keys(unwrapped).join(',') : 'empty';
+          console.log(
+            `[duitlog] Incoming group msg (id=${messageId}, fromMe=${Boolean(msg.key?.fromMe)}, types=${msgTypes})`,
+          );
           if (!text && !imageMessage) continue;
 
           if (text.startsWith('!')) {
