@@ -62,7 +62,7 @@ export async function startWhatsAppListener({
 }) {
   mkdirSync(authDir, { recursive: true });
 
-  const baileysLogger = pino({ level: 'silent' });
+  const baileysLogger = pino({ level: 'warn' });
   const sentMessageIds = new Set();
 
   let sock = null;
@@ -229,10 +229,19 @@ export async function startWhatsAppListener({
     });
 
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
-      if (type !== 'notify') return;
+      const jids = messages.map((m) => m.key?.remoteJid || 'unknown').join(',');
+      console.log(`[duitlog] upsert type=${type} count=${messages.length} jids=${jids}`);
+      if (type !== 'notify' && type !== 'append') return;
+
+      const nowSec = Math.floor(Date.now() / 1000);
 
       for (const msg of messages) {
         try {
+          if (type === 'append') {
+            const ts = Number(msg.messageTimestamp || 0);
+            if (ts && nowSec - ts > 300) continue;
+          }
+
           const messageId = msg.key?.id;
           if (!messageId || sentMessageIds.has(messageId)) continue;
 
