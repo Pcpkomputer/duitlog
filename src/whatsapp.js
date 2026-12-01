@@ -7,8 +7,8 @@ import {
   downloadMediaMessage,
   fetchLatestBaileysVersion,
   makeWASocket,
-  useMultiFileAuthState,
 } from '@whiskeysockets/baileys';
+import { useSqliteAuthState } from './auth-store.js';
 import { formatIdr, parseExpenses } from './parser.js';
 import { DEFAULT_GROQ_VISION_MODEL, extractExpensesFromReceipt } from './receipt.js';
 
@@ -64,15 +64,30 @@ export async function startWhatsAppListener({
 
   const baileysLogger = pino({ level: 'warn' });
   const sentMessageIds = new Set();
+  const messageCache = new Map();
 
   let sock = null;
+  let authState = null;
   let reconnectTimer = null;
   let reconnectAttempt = 0;
   let isShuttingDown = false;
 
+  function cacheMessage(msg) {
+    const id = msg?.key?.id;
+    const remoteJid = msg?.key?.remoteJid;
+    if (!id || !remoteJid || !msg?.message) return;
+    const cacheKey = `${remoteJid}:${id}`;
+    messageCache.set(cacheKey, msg.message);
+    if (messageCache.size > 500) {
+      const oldestKey = messageCache.keys().next().value;
+      messageCache.delete(oldestKey);
+    }
+  }
+
   function trackSentMessage(sent) {
     const id = sent?.key?.id;
     if (!id) return;
+    cacheMessage(sent);
     sentMessageIds.add(id);
     if (sentMessageIds.size > 500) {
       const oldest = sentMessageIds.values().next().value;
@@ -143,7 +158,16 @@ export async function startWhatsAppListener({
   async function connect() {
     if (isShuttingDown) return;
 
-    const { state, saveCreds } = await useMultiFileAuthState(authDir);
+    if (authState) {
+      try {
+        authState.close();
+      } catch {
+        // Ignore close errors before reconnect
+      }
+    }
+
+    authState = await useSqliteAuthState(authDir);
+    const { state, saveCreds } = authState;
 
     let version;
     try {
@@ -161,6 +185,10 @@ export async function startWhatsAppListener({
       markOnlineOnConnect: false,
       keepAliveIntervalMs: 30_000,
       syncFullHistory: false,
+      getMessage: async (key) => {
+        if (!key?.remoteJid || !key?.id) return undefined;
+        return messageCache.get(`${key.remoteJid}:${key.id}`);
+      },
     });
 
     sock.ev.on('creds.update', saveCreds);
@@ -237,6 +265,7 @@ export async function startWhatsAppListener({
 
       for (const msg of messages) {
         try {
+          cacheMessage(msg);
           if (type === 'append') {
             const ts = Number(msg.messageTimestamp || 0);
             if (ts && nowSec - ts > 300) continue;
@@ -350,6 +379,13 @@ export async function startWhatsAppListener({
           sock.end(undefined);
         } catch {
           // Ignore socket close errors during shutdown
+        }
+      }
+      if (authState) {
+        try {
+          authState.close();
+        } catch {
+          // Ignore auth DB close errors during shutdown
         }
       }
     },
